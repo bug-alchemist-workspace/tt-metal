@@ -50,7 +50,7 @@ void launch_service_kernel(
     tt_metal::SetRuntimeArgs(program, kernel, logical_core, {layout_addr});
     tt_metal::distributed::MeshWorkload workload;
     workload.add_program(tt_metal::distributed::MeshCoordinateRange(mesh_device.shape()), std::move(program));
-    tt_metal::distributed::EnqueueMeshWorkload(mesh_device.mesh_command_queue(), workload, /*blocking=*/false);
+    tt_metal::distributed::EnqueueMeshWorkload(mesh_device.mesh_command_queue(0), workload, /*blocking=*/false);
 }
 
 sabi::Channel inactive_channel_entry(const fabric_connection_info_t& router, uint32_t max_payload) {
@@ -118,7 +118,7 @@ HostRdmaService::HostRdmaService(
 HostRdmaService::~HostRdmaService() noexcept {
     try {
         publish_word(layout_addr_ + offsetof(sabi::Header, terminate), 1);
-        tt_metal::distributed::Finish(mesh_device_->mesh_command_queue());
+        tt_metal::distributed::Finish(mesh_device_->mesh_command_queue(0));
     } catch (const std::exception& e) {
         log_warning(tt::LogFabric, "host_rdma: stopping the service on chip {} failed: {}", chip_, e.what());
     } catch (...) {

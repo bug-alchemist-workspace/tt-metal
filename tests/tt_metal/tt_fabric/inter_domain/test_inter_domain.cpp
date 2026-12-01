@@ -343,7 +343,7 @@ TEST(InterDomain, Sanity) {
             }
             distributed::MeshWorkload workload;
             workload.add_program(distributed::MeshCoordinateRange(coord_of.at(asic)), std::move(program));
-            distributed::EnqueueMeshWorkload(mesh->mesh_command_queue(), workload, true);
+            distributed::EnqueueMeshWorkload(mesh->mesh_command_queue(0), workload, true);
         }
         step("sent");
 
