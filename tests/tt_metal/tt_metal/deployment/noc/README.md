@@ -21,10 +21,13 @@ For every chip in the mesh, on NOC0 and then NOC1:
 Destinations on each chip:
 - Every Tensix core (all worker rows by default)
 - The unreserved L1 of every other Ethernet core
-- The DRAM NOC endpoints in NOC rows 0/1, addressed by coordinate inside an
-  allocated DRAM buffer
+- Every GDDR channel through its preferred NOC endpoint for the NOC under test,
+  addressed by coordinate inside an allocated DRAM buffer
+- Opt-in, on Blackhole (see the settings below): the other GDDR NIUs, host
+  memory through the PCIe tile, ARC's telemetry table (read only, compared with
+  the host's copy) and the X280 tiles' LIM
 
-PCIe, ARC and router-only tiles are never targeted. Each source writes to its
+Router-only and security tiles are never targeted. Each source writes to its
 own slice of every destination, so concurrent sources never overlap.
 Destinations run in batches of up to 64 per source.
 
@@ -66,7 +69,10 @@ NOC_TEST_ITERATIONS=10 NOC_TEST_TENSIX_ROWS=2 TT_METAL_SLOW_DISPATCH_MODE=1 \
 | `NOC_TEST_VC` | 2 | Unicast write VC (2 matches fabric) |
 | `NOC_TEST_TENSIX_ROWS` | 0 | Worker rows used as destinations, from row 0 (0 = all) |
 | `NOC_TEST_TIMEOUT_MS` | 2000 | Barrier timeout in the kernel |
-| `NOC_TEST_DRAM_ALL_NIUS` | 0 | Also target non-preferred DRAM NIUs when DRISC firmware is off |
+| `NOC_TEST_DRAM_ALL_NIUS` | 0 | Also target non-preferred DRAM NIUs when DRISC firmware is off (`TT_METAL_ENABLE_BLACKHOLE_DRAM_PROGRAMMABLE_CORES=0` after a chip reset). Never NOC1 at a channel's NOC0 endpoint, where CMFW reads telemetry (SYS-1419) |
+| `NOC_TEST_PCIE` | 0 | Also write and read back host memory through the PCIe tile (slow dispatch) |
+| `NOC_TEST_ARC` | 0 | Also read ARC's telemetry table and compare it with the host's copy; ARC is never written (watcher off) |
+| `NOC_TEST_X280` | 0 | Also write and read back the X280 tiles' LIM while their cores are held in reset (watcher off; packets of at most 4096 B) |
 | `NOC_TEST_WATCHDOG_S` | 120 | Fail and exit if one host step (compile, launch, finish, read) makes no progress for this long; reports the chip and UBB (0 = off) |
 
 ## Reading the output

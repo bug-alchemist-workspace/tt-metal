@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 #include <tt-logger/tt-logger.hpp>
+#include <tt-metalium/experimental/noc_test_endpoints.hpp>
 #include <tt-umd/arch/blackhole_implementation.hpp>
 #include <tt-umd/arch/wormhole_implementation.hpp>
 #include <tt-umd/pcie/pci_device.hpp>
@@ -50,6 +51,9 @@ struct params {
     uint32_t vc;
     uint32_t tensix_rows;
     uint32_t watchdog_s;
+    uint32_t pcie;
+    uint32_t arc;
+    uint32_t x280;
 };
 
 static params get_params() {
@@ -63,11 +67,26 @@ static params get_params() {
     TEST_PARAM(uint32_t, vc, 2, "NOC_TEST_VC");
     TEST_PARAM(uint32_t, tensix_rows, 0, "NOC_TEST_TENSIX_ROWS");
     TEST_PARAM(uint32_t, watchdog_s, 120, "NOC_TEST_WATCHDOG_S");
+    TEST_PARAM(uint32_t, pcie, 0, "NOC_TEST_PCIE");
+    TEST_PARAM(uint32_t, arc, 0, "NOC_TEST_ARC");
+    TEST_PARAM(uint32_t, x280, 0, "NOC_TEST_X280");
     TT_FATAL(slice_size >= 64 && (slice_size % 64) == 0, "NOC_TEST_SLICE_SIZE must be a multiple of 64");
     TT_FATAL(packet_size >= 16 && (packet_size % 16) == 0, "NOC_TEST_PACKET_SIZE must be a multiple of 16");
     TT_FATAL(burst >= 1, "NOC_TEST_BURST must be at least 1");
     TT_FATAL(vc < 4, "NOC_TEST_VC must be a unicast VC (0-3)");
-    return {iterations, slice_size, timeout_ms, dram_all_nius, packet_size, burst, vc, tensix_rows, watchdog_s};
+    return {
+        iterations,
+        slice_size,
+        timeout_ms,
+        dram_all_nius,
+        packet_size,
+        burst,
+        vc,
+        tensix_rows,
+        watchdog_s,
+        pcie,
+        arc,
+        x280};
 }
 
 struct core_layout {
@@ -132,6 +151,7 @@ struct dest {
     int subchan;
     uint32_t base_addr;  // start of the slot region; each source adds slot * slice_size
     uint8_t dram_noc_mask;
+    optional<experimental::noc_test::EndpointKind> endpoint;  // set for noc_test::get_endpoints destinations
 };
 
 struct failure {
@@ -165,6 +185,10 @@ static string dst_str(const dest& d) {
     }
     if (d.is_tensix) {
         return fmt::format("dst tensix [noc0 {}-{}, logical {}]", d.noc0.x, d.noc0.y, d.logical);
+    }
+    if (d.endpoint) {
+        constexpr const char* names[] = {"dram", "pcie", "arc", "x280"};  // EndpointKind order
+        return fmt::format("dst {} [noc0 {}-{}]", names[static_cast<int>(*d.endpoint)], d.noc0.x, d.noc0.y);
     }
     return fmt::format("dst eth ch {} [noc0 {}-{}, {}]", d.chan, d.noc0.x, d.noc0.y, d.active ? "active" : "idle");
 }
@@ -330,14 +354,15 @@ static bool is_unused_eth_chan(IDevice* device, bool is_eth, int chan) {
     return board == BoardType::UBB_BLACKHOLE || board == BoardType::UBB_BLACKHOLE_CF;
 }
 
-// Tensix cores (all worker rows unless NOC_TEST_TENSIX_ROWS is set), plus Ethernet L1 and
-// DRAM endpoints in NOC rows 0/1. PCIe, ARC and router-only tiles are never targeted.
+// Tensix cores (all worker rows unless NOC_TEST_TENSIX_ROWS is set), Ethernet L1 in NOC rows 0/1, DRAM endpoints, and
+// what noc_test::get_endpoints adds. Router-only and security tiles are never targeted.
 static vector<dest> get_dests(
     IDevice* device,
     const dest_layout& eth_layout,
     const dest_layout& tensix_layout,
     const shared_ptr<distributed::MeshBuffer>& dram_buffer,
-    const params& p) {
+    const params& p,
+    const vector<experimental::noc_test::NocEndpoint>& endpoints) {
     const auto& cluster = MetalContext::instance().get_cluster();
     const auto& soc_d = cluster.get_soc_desc(device->id());
     const auto active = device->get_active_ethernet_cores(true);
@@ -390,9 +415,6 @@ static vector<dest> get_dests(
     }
 
     for (const auto& core : soc_d.get_cores(CoreType::DRAM, CoordSystem::NOC0)) {
-        if (core.y > 1) {
-            continue;
-        }
         auto [chan, subchan] = soc_d.get_dram_channel_for_core(core, CoordSystem::NOC0);
         optional<uint32_t> bank;
         for (size_t view = 0; view < soc_d.get_num_dram_views(); view++) {
@@ -405,6 +427,10 @@ static vector<dest> get_dests(
             continue;
         }
         auto translated = soc_d.translate_coord_to(core, CoordSystem::TRANSLATED);
+        const uint8_t noc_mask = soc_d.get_dram_endpoint_noc_mask({translated.x, translated.y});
+        if (!noc_mask && soc_d.arch == tt::ARCH::BLACKHOLE) {
+            continue;  // noc_test::get_endpoints adds the other NIUs on Blackhole
+        }
         dests.push_back({
             .noc0 = {core.x, core.y},
             .umd_noc0 = core,
@@ -416,7 +442,27 @@ static vector<dest> get_dests(
             .subchan = subchan,
             .base_addr =
                 static_cast<uint32_t>(dram_buffer->address() + allocator->get_bank_offset(BufferType::DRAM, *bank)),
-            .dram_noc_mask = soc_d.get_dram_endpoint_noc_mask({translated.x, translated.y}),
+            .dram_noc_mask = noc_mask,
+        });
+    }
+
+    // GDDR NIUs the loop above leaves out (with the NOCs they may use as mask), host memory, ARC and X280 LIM.
+    for (const auto& e : endpoints) {
+        constexpr CoreType types[] = {CoreType::DRAM, CoreType::PCIE, CoreType::ARC, CoreType::L2CPU};
+        const bool dram = e.kind == experimental::noc_test::EndpointKind::DRAM;
+        dests.push_back({
+            .noc0 = e.noc0,
+            .umd_noc0 = tt::umd::CoreCoord(e.noc0.x, e.noc0.y, types[static_cast<int>(e.kind)], CoordSystem::NOC0),
+            .logical = {},
+            .is_tensix = false,
+            .is_dram = dram,
+            .active = false,
+            .chan = e.index,
+            .subchan = e.subchannel,
+            // a GDDR bank is at the same address behind each of its NIUs (no bank offsets on Blackhole)
+            .base_addr = dram ? static_cast<uint32_t>(dram_buffer->address()) : e.address,
+            .dram_noc_mask = static_cast<uint8_t>(dram ? (e.nocs[0] ? 1 : 0) | (e.nocs[1] ? 2 : 0) : 0),
+            .endpoint = e.kind,
         });
     }
 
@@ -427,13 +473,15 @@ static vector<dest> get_dests(
     return dests;
 }
 
-// With DRISC firmware, NIUs that are not a DRAM view's preferred endpoint are in stream mode and don't reach GDDR.
+// With DRISC firmware, NIUs that are not a DRAM view's preferred endpoint are in stream mode and don't reach GDDR. On
+// Blackhole noc_test::get_endpoints decides for those NIUs, and its NOCs are their mask.
 static bool dram_niu_usable(const dest& d, uint32_t noc, const params& p) {
     if (d.dram_noc_mask & (1u << noc)) {
         return true;
     }
-    const bool drisc = MetalContext::instance().hal().has_programmable_core_type(HalProgrammableCoreType::DRAM);
-    return p.dram_all_nius && !drisc;
+    const auto& hal = MetalContext::instance().hal();
+    const bool drisc = hal.has_programmable_core_type(HalProgrammableCoreType::DRAM);
+    return p.dram_all_nius && !drisc && hal.get_arch() != tt::ARCH::BLACKHOLE;
 }
 
 struct launched {
@@ -631,6 +679,7 @@ static vector<failure> run_phase(
     uint32_t noc,
     const vector<vector<source>>& sources_per_chip,
     const map<ChipId, vector<dest>>& dests_per_chip,
+    const map<ChipId, vector<uint32_t>>& goldens,
     const dest_layout& eth_l,
     const dest_layout& tensix_l,
     const params& p,
@@ -693,8 +742,14 @@ static vector<failure> run_phase(
                 }
                 auto xy = soc_d.translate_chip_coord_to_translated_coord(
                     d.umd_noc0, noc ? tt::umd::NocId::NOC1 : tt::umd::NocId::NOC0);
+                const bool arc = d.endpoint == experimental::noc_test::EndpointKind::ARC;
                 pl.dests.push_back(&d);
-                pl.addrs.push_back(d.base_addr + s.slot * p.slice_size);
+                pl.addrs.push_back(d.base_addr + (arc ? 0 : s.slot * p.slice_size));  // ARC is only read
+                if (d.endpoint == experimental::noc_test::EndpointKind::PCIE) {
+                    xy.x = NOC_DEST_PCIE;
+                } else if (arc) {
+                    xy.x |= NOC_DEST_READ_ONLY;
+                }
                 pl.xys.emplace_back(xy.x, xy.y);
             }
             max_dests = max(max_dests, pl.dests.size());
@@ -732,6 +787,8 @@ static vector<failure> run_phase(
                 run.dests.push_back(pl.dests[i]);
                 run.addrs.push_back(pl.addrs[i]);
             }
+            const auto& golden = goldens.at(s.device->id());
+            rt_args.insert(rt_args.end(), golden.begin(), golden.end());  // what a read-only destination must return
 
             if (!programs.contains(s.mesh)) {
                 programs[s.mesh] = make_shared<Program>(CreateProgram(*s.mesh));
@@ -1125,6 +1182,7 @@ static test_result run_test(
 
     vector<shared_ptr<distributed::MeshBuffer>> dram_buffers;
     map<ChipId, vector<dest>> dests_per_chip;
+    map<ChipId, vector<uint32_t>> goldens;  // per chip: the words a read-only (ARC) destination must return
     for (const auto& mesh : devices) {
         auto* const device = mesh->impl().get_devices()[0];
         const uint32_t num_banks = mesh->allocator()->get_num_banks(BufferType::DRAM);
@@ -1135,7 +1193,22 @@ static test_result run_test(
         auto buffer = distributed::MeshBuffer::create(global, local, mesh.get());
         dram_buffers.push_back(buffer);
 
-        auto dests = get_dests(device, eth_l, tensix_l, buffer, p);
+        const auto endpoints = experimental::noc_test::get_endpoints(
+            *mesh,
+            distributed::MeshCoordinate(0, 0),
+            {.dram = p.dram_all_nius != 0,
+             .pcie = p.pcie != 0,
+             .arc = p.arc != 0,
+             .l2cpu = p.x280 != 0,
+             .region_bytes = num_slots * p.slice_size,
+             .packet_bytes = p.packet_size});
+        auto& golden = goldens[device->id()];
+        for (const auto& e : endpoints) {
+            if (e.kind == experimental::noc_test::EndpointKind::ARC) {
+                golden = e.expected;
+            }
+        }
+        auto dests = get_dests(device, eth_l, tensix_l, buffer, p, endpoints);
         for (const auto& d : dests) {
             if (d.is_tensix) {
                 continue;
@@ -1152,7 +1225,7 @@ static test_result run_test(
 
     test_result result;
     for (uint32_t noc = 0; noc < 2; noc++) {
-        auto f = run_phase(fixture, noc, sources_per_chip, dests_per_chip, eth_l, tensix_l, p, result.wedged);
+        auto f = run_phase(fixture, noc, sources_per_chip, dests_per_chip, goldens, eth_l, tensix_l, p, result.wedged);
         for (auto& fail : f) {
             (is_warning(fail) ? result.warnings : result.failures).push_back(std::move(fail));
         }
