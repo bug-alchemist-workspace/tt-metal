@@ -390,11 +390,12 @@ BLOCK_US = {
     "glm53-4x4-y-10240": (1232.1, 607.3, 2015.9, 190.0),
     "glm53-4x4-y-5120": (534.4, 320.2, 1178.1, 100.8),
     "glm53-8x4-10240": (343.0, 385.8, 1273.6, 78.2),  # (moe_head: a local run)
-    # (GLM-5.3 8x4 5k and carve: the moe_block CI leg, 14 kW Galaxy; 8x4 the mean of two runs, carve one)
+    # (GLM-5.3 8x4 5k and carve: the moe_block CI leg, 14 kW Galaxy; 8x4 the mean of two runs, carve one; carve 5k /
+    # 10k moe_head with the relay finishes deferred: scaled by its local b06u08 A/B)
     "glm53-8x4-5120": (189.6, 213.7, 687.9, 64.8),
-    "glm53-xy4-sp1-10240-packed-2560@0-2560@2560-2560@5120-2560@7680": (699.5, 425.7, 1449.2, 133.8),
+    "glm53-xy4-sp1-10240-packed-2560@0-2560@2560-2560@5120-2560@7680": (680.3, 425.7, 1449.2, 133.8),
     "glm53-xy4-sp1-2560": (189.1, 127.0, 908.3, 56.4),
-    "glm53-xy4-sp1-5120-packed-2560@0-2560@2560": (346.7, 225.9, 1068.6, 86.7),
+    "glm53-xy4-sp1-5120-packed-2560@0-2560@2560": (337.7, 225.9, 1068.6, 86.7),
     "kimi_k3-4x4-y-10240": (1180.0, 520.2, 3100.7, 248.5),
     "kimi_k3-4x4-y-2560": (578.7, 155.3, 2727.1, 152.3),
     "kimi_k3-4x4-y-5120": (1177.8, 287.5, 2772.4, 251.5),
