@@ -132,8 +132,18 @@ void kernel_main() {
         const uint32_t x = get_arg_val<uint32_t>(2 + d * 3);
         const uint32_t y = get_arg_val<uint32_t>(3 + d * 3);
         const uint32_t dst_addr = get_arg_val<uint32_t>(4 + d * 3);
-        const uint64_t dst_noc_addr = x == NOC_DEST_DRAM_BANK ? get_noc_addr_from_bank_id<true>(y, dst_addr, noc_index)
-                                                              : get_noc_addr(x, y, dst_addr);
+        const bool pcie = x == NOC_DEST_PCIE;
+        const bool read_only = x & NOC_DEST_READ_ONLY;
+        uint64_t dst_noc_addr = x == NOC_DEST_DRAM_BANK ? get_noc_addr_from_bank_id<true>(y, dst_addr, noc_index)
+                                                        : get_noc_addr(x & ~NOC_DEST_READ_ONLY, y, dst_addr);
+        if (pcie) {
+            dst_noc_addr = uint64_t(NOC_XY_PCIE_ENCODING(PCIE_NOC_X, PCIE_NOC_Y)) | dst_addr;
+        }
+        // A read-only destination is checked against the golden words after the destinations, kept in src.
+        const uint32_t check_words = read_only ? NOC_READ_ONLY_WORDS : words;
+        for (uint32_t i = 0; read_only && i < check_words; i++) {
+            src[i] = get_arg_val<uint32_t>(2 + num_dests * 3 + i);
+        }
         volatile uint32_t* r = results + d * NOC_RESULT_WORDS;
         progress[NOC_PROGRESS_DEST] = d;
 
@@ -142,17 +152,31 @@ void kernel_main() {
                 progress[NOC_PROGRESS_PATTERN] = pattern;
                 progress[NOC_PROGRESS_ITERATION] = iter;
 
-                fill_pattern(src, words, pattern, iter, dst_addr, seed ^ (d << 16) ^ (iter << 8) ^ pattern);
-                for (uint32_t i = 0; i < words; i++) {
+                if (!read_only) {
+                    fill_pattern(src, words, pattern, iter, dst_addr, seed ^ (d << 16) ^ (iter << 8) ^ pattern);
+                }
+                for (uint32_t i = 0; i < check_words; i++) {
                     rb[i] = ~src[i];
                 }
 
-                // Keep many packets in flight, like the fabric EDM does when forwarding to local cores.
-                for (uint32_t b = 0; b < burst; b++) {
+                // Keep many packets in flight, like the fabric EDM does when forwarding to local cores. Blackhole's
+                // plain write never sets the address bits that route to PCIe, so a PCIe burst sets them and clears
+                // them once issued: left set, later on-chip writes from this command buffer would go to host memory.
+                if (pcie) {
+                    noc_async_write_set_pcie_state(dst_noc_addr, noc_index, vc);
+                }
+                for (uint32_t b = 0; b < (read_only ? 0 : burst); b++) {
                     for (uint32_t off = 0; off < slice_size; off += packet_size) {
                         const uint32_t len = slice_size - off < packet_size ? slice_size - off : packet_size;
-                        noc_async_write(src_addr + off, dst_noc_addr + off, len, noc_index, vc);
+                        if (pcie) {
+                            noc_async_write_with_state(src_addr + off, (uint32_t)dst_noc_addr + off, len, noc_index);
+                        } else {
+                            noc_async_write(src_addr + off, dst_noc_addr + off, len, noc_index, vc);
+                        }
                     }
+                }
+                if (pcie) {
+                    noc_async_write_clear_pcie_state(noc_index);
                 }
                 if (!wait_writes_flushed(timeout_cycles)) {
                     r[NOC_RESULT_STATUS] = NOC_STATUS_WRITE_TIMEOUT;
@@ -162,7 +186,11 @@ void kernel_main() {
                     return;
                 }
 
-                noc_async_read(dst_noc_addr, readback_addr, slice_size);
+                if (pcie) {
+                    noc_async_read_pcie(dst_noc_addr, readback_addr, slice_size, noc_index);  // clears its routing
+                } else {
+                    noc_async_read(dst_noc_addr, readback_addr, check_words * sizeof(uint32_t));
+                }
                 if (!wait_reads_flushed(timeout_cycles)) {
                     r[NOC_RESULT_STATUS] = NOC_STATUS_READ_TIMEOUT;
                     r[NOC_RESULT_PATTERN] = pattern;
@@ -172,7 +200,7 @@ void kernel_main() {
                 }
 
                 uint32_t mismatches = 0;
-                for (uint32_t i = 0; i < words; i++) {
+                for (uint32_t i = 0; i < check_words; i++) {
                     const uint32_t expected = src[i];
                     const uint32_t actual = rb[i];
                     if (expected != actual) {
