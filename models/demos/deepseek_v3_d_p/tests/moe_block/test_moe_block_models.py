@@ -404,13 +404,14 @@ BLOCK_US = {
     "kimi_k3-8x4-5120-weka-L1": (427.1, 203.2, 1542.2, 163.3),
     # (K3 / K3.1 carve rows: the CI-gated ones (K3.1 2.5k, K3 packed 5k / 10k) from a CI run; the rest local b07u08 runs
     # of main, mean of 2; with the logits ahead of the x gather: K3 unpacked 5k / 10k local b07u08, mean of 2; K3
-    # 5k / 10k moe_head with mixed gate / up passes: local b06u08 (it matched b07u08 before them), mean of 2)
-    "kimi_k3-xy4-sp1-10240": (1395.5, 357.6, 3163.6, 394.3),
-    "kimi_k3-xy4-sp1-10240-packed-2560@0-2560@2560-2560@5120-2560@7680": (1393.5, 377.0, 3058.5, 393.6),
-    "kimi_k3-xy4-sp1-2560": (396.5, 118.0, 2755.0, 127.0),
-    "kimi_k3-xy4-sp1-5120": (695.5, 199.4, 2810.7, 216.4),
-    "kimi_k3-xy4-sp1-5120-packed-2560@0-2560@2560": (695.0, 203.0, 2482.3, 220.1),
-    "kimi_k3_1-xy4-sp1-2560": (394.5, 113.4, 2296.4, 120.8),
+    # 5k / 10k moe_head with mixed gate / up passes: local b06u08 (it matched b07u08 before them), mean of 2; K3 / K3.1
+    # moe_head with half-sync DEST: scaled by its local b06u08 A/B, mean of 2)
+    "kimi_k3-xy4-sp1-10240": (1339.2, 357.6, 3163.6, 394.3),
+    "kimi_k3-xy4-sp1-10240-packed-2560@0-2560@2560-2560@5120-2560@7680": (1351.8, 377.0, 3058.5, 393.6),
+    "kimi_k3-xy4-sp1-2560": (381.1, 118.0, 2755.0, 127.0),
+    "kimi_k3-xy4-sp1-5120": (659.8, 199.4, 2810.7, 216.4),
+    "kimi_k3-xy4-sp1-5120-packed-2560@0-2560@2560": (659.3, 203.0, 2482.3, 220.1),
+    "kimi_k3_1-xy4-sp1-2560": (375.2, 113.4, 2296.4, 120.8),
     "minimax_m3-2x4-2048-c2048": (564.8, 195.7, 1345.9, 85.6),
     "minimax_m3-2x4-4096-4xc1024": (1107.0, 345.0, 1440.9, 153.0),
     "minimax_m3-2x4-5120-c5120": (1292.0, 431.8, 1483.2, 185.9),

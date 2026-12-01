@@ -87,10 +87,11 @@ CASES = [
 TARGETS_MS = {
     "kimi_k3-8x4-5120": (2.21, 2.06),
     # K3 / K3.1 carve: the CI means of #67713; K3 5k, 10k less this branch's local moe_head A/B (logits ahead of the x
-    # gather, port polls once a packet group, mixed gate / up passes: -167 / -396 us)
-    "kimi_k3_1-xy4-sp1-2560": (3.09, 2.99),
-    "kimi_k3-xy4-sp1-5120-packed-2560@0-2560@2560": (3.77, 3.69),
-    "kimi_k3-xy4-sp1-10240-packed-2560@0-2560@2560-2560@5120-2560@7680": (5.53, 5.30),
+    # gather, port polls once a packet group, mixed gate / up passes: -167 / -396 us); all less half-sync DEST's local
+    # moe_head A/B (-19 / -36 / -42 us)
+    "kimi_k3_1-xy4-sp1-2560": (3.07, 2.97),
+    "kimi_k3-xy4-sp1-5120-packed-2560@0-2560@2560": (3.73, 3.65),
+    "kimi_k3-xy4-sp1-10240-packed-2560@0-2560@2560-2560@5120-2560@7680": (5.49, 5.26),
     "glm53-8x4-5120": (1.31, 1.20),
     "glm53-xy4-sp1-2560": (1.50, 1.41),
     "glm53-xy4-sp1-5120-packed-2560@0-2560@2560": (1.93, 1.85),
