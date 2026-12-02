@@ -634,11 +634,15 @@ void Program::populate_from_descriptor(const ProgramDescriptor& descriptor) {
                       },
                       kernel_descriptor.config);
 
-        auto kernel_handle =
-            eth_descriptor ? create_ethernet_kernel(*eth_descriptor)
-            : is_file
-                ? CreateKernel(*this, kernel_descriptor.kernel_source, kernel_descriptor.core_ranges, config)
-                : CreateKernelFromString(*this, kernel_descriptor.kernel_source, kernel_descriptor.core_ranges, config);
+        KernelHandle kernel_handle{};
+        if (eth_descriptor) {
+            kernel_handle = create_ethernet_kernel(*eth_descriptor);
+        } else if (is_file) {
+            kernel_handle = CreateKernel(*this, kernel_descriptor.kernel_source, kernel_descriptor.core_ranges, config);
+        } else {
+            kernel_handle =
+                CreateKernelFromString(*this, kernel_descriptor.kernel_source, kernel_descriptor.core_ranges, config);
+        }
 
         ////////////////////////////////////////////////////////////
         // Blaze-only experimental named args

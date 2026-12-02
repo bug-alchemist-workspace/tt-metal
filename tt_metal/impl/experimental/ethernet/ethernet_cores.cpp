@@ -11,6 +11,7 @@
 
 #include "context/metal_context.hpp"
 #include "distributed/mesh_device_impl.hpp"
+#include "llrt/tt_cluster.hpp"
 
 namespace tt::tt_metal::experimental::ethernet {
 
