@@ -12,7 +12,7 @@
 
 namespace ckernel {
 
-#ifdef ARCH_BLACKHOLE
+#if defined(ARCH_BLACKHOLE) || defined(ARCH_WORMHOLE)
 
 // clang-format off
 /**
