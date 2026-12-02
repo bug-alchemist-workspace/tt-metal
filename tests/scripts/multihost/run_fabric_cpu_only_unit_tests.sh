@@ -1264,6 +1264,12 @@ if run_group "fabric-builder"; then
 
 run_test env TT_METAL_MOCK_CLUSTER_DESC_PATH=tt_metal/third_party/tt-cluster-descriptors/blackhole/bh_qb2_p300_cluster_desc/bh_qb2_p300_cluster_desc.yaml ./build/test/tt_metal/tt_fabric/fabric_unit_tests --gtest_filter="RouterLayoutMockTest.*:*GraphFabricMock*"
 
+# An inter-domain domain of half a Blackhole Galaxy (one 4x4 mesh, no VC1): its perimeter includes Z ports, which
+# get no router (the stock boundary router they would reuse needs VC1)
+for half in a:46 b:48; do
+    run_test env TT_METAL_MOCK_CLUSTER_DESC_PATH=tests/tt_metal/tt_fabric/inter_domain/cluster_descriptors/bh_galaxy_half_${half%%:*}_cluster_desc.yaml TT_MESH_GRAPH_DESC_PATH=tests/tt_metal/tt_fabric/inter_domain/mesh_graph_descriptors/one_4x4_domain.textproto TT_FABRIC_EXPECT_PERIMETER=${half##*:} ./build/test/tt_metal/tt_fabric/fabric_unit_tests --gtest_filter="GraphFabricInterDomain.*"
+done
+
 fi # fabric-builder
 
 print_failure_summary
