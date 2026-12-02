@@ -23,9 +23,10 @@ Destinations on each chip:
 - The unreserved L1 of every other Ethernet core
 - Every GDDR channel through its preferred NOC endpoint for the NOC under test,
   addressed by coordinate inside an allocated DRAM buffer
-- Opt-in, on Blackhole (see the settings below): the other GDDR NIUs, host
-  memory through the PCIe tile, ARC's telemetry table (read only, compared with
-  the host's copy) and the X280 tiles' LIM
+- On Blackhole, wherever each can be tested safely (see the settings below):
+  host memory through the PCIe tile, ARC's telemetry table (read only, compared
+  with the host's copy) and the X280 tiles' LIM
+- Opt-in, on Blackhole: the other GDDR NIUs
 
 Router-only and security tiles are never targeted. Each source writes to its
 own slice of every destination, so concurrent sources never overlap.
@@ -70,9 +71,9 @@ NOC_TEST_ITERATIONS=10 NOC_TEST_TENSIX_ROWS=2 TT_METAL_SLOW_DISPATCH_MODE=1 \
 | `NOC_TEST_TENSIX_ROWS` | 0 | Worker rows used as destinations, from row 0 (0 = all) |
 | `NOC_TEST_TIMEOUT_MS` | 2000 | Barrier timeout in the kernel |
 | `NOC_TEST_DRAM_ALL_NIUS` | 0 | Also target non-preferred DRAM NIUs when DRISC firmware is off (`TT_METAL_ENABLE_BLACKHOLE_DRAM_PROGRAMMABLE_CORES=0` after a chip reset). Never NOC1 at a channel's NOC0 endpoint, where CMFW reads telemetry (SYS-1419) |
-| `NOC_TEST_PCIE` | 0 | Also write and read back host memory through the PCIe tile (slow dispatch) |
-| `NOC_TEST_ARC` | 0 | Also read ARC's telemetry table and compare it with the host's copy; ARC is never written (watcher off) |
-| `NOC_TEST_X280` | 0 | Also write and read back the X280 tiles' LIM while their cores are held in reset (watcher off; packets of at most 4096 B) |
+| `NOC_TEST_PCIE` | 2 | Write and read back host memory through the PCIe tile; needs slow dispatch. 0 = off, 1 = on and fail when it cannot run safely, 2 = on wherever it can, otherwise skipped with a warning |
+| `NOC_TEST_ARC` | 2 | Read ARC's telemetry table and compare it with the host's copy; ARC is never written. Needs the watcher off. 0, 1 and 2 as for `NOC_TEST_PCIE` |
+| `NOC_TEST_X280` | 2 | Write and read back the X280 tiles' LIM while their cores are held in reset. Needs the watcher off and packets of at most 4096 B. 0, 1 and 2 as for `NOC_TEST_PCIE` |
 | `NOC_TEST_WATCHDOG_S` | 120 | Fail and exit if one host step (compile, launch, finish, read) makes no progress for this long; reports the chip and UBB (0 = off) |
 
 ## Reading the output

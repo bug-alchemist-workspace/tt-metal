@@ -17,9 +17,10 @@ Sources (the `sources` parameter):
   eth     every Ethernet core, active and idle (C++ Noc00). Needs TT_METAL_SLOW_DISPATCH_MODE=1.
   tensix  the four corner Tensix cores (C++ Noc01).
 Destinations: every Tensix core (rows limited by NOC_TEST_TENSIX_ROWS), the free L1 of every Ethernet core, and every
-DRAM bank (addressed by bank through the firmware's per-NOC bank table). Opt-in, on Blackhole: NOC_TEST_DRAM_ALL_NIUS=1
-the other GDDR NIUs, NOC_TEST_PCIE=1 host memory through the PCIe tile, NOC_TEST_ARC=1 ARC's telemetry table (read
-only), NOC_TEST_X280=1 the X280 tiles' LIM (see tests/tt_metal/tt_metal/deployment/noc/README.md).
+DRAM bank (addressed by bank through the firmware's per-NOC bank table). On Blackhole also host memory through the PCIe
+tile, ARC's telemetry table (read only) and the X280 tiles' LIM wherever they can be tested safely (NOC_TEST_PCIE,
+NOC_TEST_ARC, NOC_TEST_X280: 0 off, 1 fail when unsafe, 2 skip when unsafe, the default), and opt-in
+NOC_TEST_DRAM_ALL_NIUS=1 the other GDDR NIUs (see tests/tt_metal/tt_metal/deployment/noc/README.md).
 
     TT_METAL_SLOW_DISPATCH_MODE=1 pytest -sv tests/didt/test_noc_integrity.py -k "galaxy and eth" \\
       --didt-workload-iterations 20 --determinism-check-interval 5
@@ -128,9 +129,9 @@ class NocIntegrityTest(OpTestBase):
             "vc": env_int("NOC_TEST_VC", 2),
             "tensix_rows": env_int("NOC_TEST_TENSIX_ROWS", 0),
             "dram_all_nius": env_int("NOC_TEST_DRAM_ALL_NIUS", 0),
-            "pcie": env_int("NOC_TEST_PCIE", 0),
-            "arc": env_int("NOC_TEST_ARC", 0),
-            "x280": env_int("NOC_TEST_X280", 0),
+            "pcie": env_int("NOC_TEST_PCIE", 2),
+            "arc": env_int("NOC_TEST_ARC", 2),
+            "x280": env_int("NOC_TEST_X280", 2),
         }
         assert self.p["slice_size"] % ALIGN == 0, "NOC_TEST_SLICE_SIZE must be a multiple of 64"
         assert self.p["packet_size"] % 16 == 0, "NOC_TEST_PACKET_SIZE must be a multiple of 16"
@@ -263,9 +264,9 @@ class NocIntegrityTest(OpTestBase):
             self.mesh_device,
             coord,
             dram=bool(p["dram_all_nius"]),
-            pcie=bool(p["pcie"]),
-            arc=bool(p["arc"]),
-            l2cpu=bool(p["x280"]),
+            pcie=p["pcie"],
+            arc=p["arc"],
+            l2cpu=p["x280"],
             region_bytes=self.num_slots * p["slice_size"],
             packet_bytes=p["packet_size"],
         ):

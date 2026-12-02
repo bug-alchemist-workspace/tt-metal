@@ -67,9 +67,10 @@ static params get_params() {
     TEST_PARAM(uint32_t, vc, 2, "NOC_TEST_VC");
     TEST_PARAM(uint32_t, tensix_rows, 0, "NOC_TEST_TENSIX_ROWS");
     TEST_PARAM(uint32_t, watchdog_s, 120, "NOC_TEST_WATCHDOG_S");
-    TEST_PARAM(uint32_t, pcie, 0, "NOC_TEST_PCIE");
-    TEST_PARAM(uint32_t, arc, 0, "NOC_TEST_ARC");
-    TEST_PARAM(uint32_t, x280, 0, "NOC_TEST_X280");
+    // 0 off, 1 on (fails when it cannot run safely), 2 on wherever it can run safely (noc_test::Use).
+    TEST_PARAM(uint32_t, pcie, 2, "NOC_TEST_PCIE");
+    TEST_PARAM(uint32_t, arc, 2, "NOC_TEST_ARC");
+    TEST_PARAM(uint32_t, x280, 2, "NOC_TEST_X280");
     TT_FATAL(slice_size >= 64 && (slice_size % 64) == 0, "NOC_TEST_SLICE_SIZE must be a multiple of 64");
     TT_FATAL(packet_size >= 16 && (packet_size % 16) == 0, "NOC_TEST_PACKET_SIZE must be a multiple of 16");
     TT_FATAL(burst >= 1, "NOC_TEST_BURST must be at least 1");
@@ -1197,9 +1198,9 @@ static test_result run_test(
             *mesh,
             distributed::MeshCoordinate(0, 0),
             {.dram = p.dram_all_nius != 0,
-             .pcie = p.pcie != 0,
-             .arc = p.arc != 0,
-             .l2cpu = p.x280 != 0,
+             .pcie = static_cast<experimental::noc_test::Use>(p.pcie),
+             .arc = static_cast<experimental::noc_test::Use>(p.arc),
+             .l2cpu = static_cast<experimental::noc_test::Use>(p.x280),
              .region_bytes = num_slots * p.slice_size,
              .packet_bytes = p.packet_size});
         auto& golden = goldens[device->id()];
