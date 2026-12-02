@@ -416,6 +416,10 @@ static vector<dest> get_dests(
     }
 
     for (const auto& core : soc_d.get_cores(CoreType::DRAM, CoordSystem::NOC0)) {
+        // Other architectures keep the endpoints in NOC0 rows 0/1 this test always used.
+        if (soc_d.arch != tt::ARCH::BLACKHOLE && core.y > 1) {
+            continue;
+        }
         auto [chan, subchan] = soc_d.get_dram_channel_for_core(core, CoordSystem::NOC0);
         optional<uint32_t> bank;
         for (size_t view = 0; view < soc_d.get_num_dram_views(); view++) {

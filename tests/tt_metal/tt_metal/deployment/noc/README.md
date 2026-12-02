@@ -22,7 +22,8 @@ Destinations on each chip:
 - Every Tensix core (all worker rows by default)
 - The unreserved L1 of every other Ethernet core
 - Every GDDR channel through its preferred NOC endpoint for the NOC under test,
-  addressed by coordinate inside an allocated DRAM buffer
+  addressed by coordinate inside an allocated DRAM buffer (on Wormhole, only the
+  endpoints in NOC rows 0/1)
 - On Blackhole, wherever each can be tested safely (see the settings below):
   host memory through the PCIe tile, ARC's telemetry table (read only, compared
   with the host's copy) and the X280 tiles' LIM
