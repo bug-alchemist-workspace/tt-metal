@@ -1,0 +1,2 @@
+tests/ttnn/nightly/unit_tests/operations/transformers/test_fused_recurrent_gated_delta_rule.py::test_decode_matches_golden[qwen35b_a3b_tp4-B8-T8-s0]
+tests/ttnn/nightly/unit_tests/operations/reduction/test_reduce_large_shapes.py::test_cumprod_backward_large[dtypes=(torch.bfloat16, DataType.FLOAT32)-shape=[1000, 32, 32]-dim=0]
