@@ -1,0 +1,1 @@
+tests/ttnn/nightly/unit_tests/operations/experimental/test_rgb_to_yuv.py::TestRgbToYuv::test_correctness_Y[tiny]
