@@ -368,7 +368,7 @@ if(ENABLE_DISTRIBUTED)
         PRIVATE
             Threads::Threads
             ${CMAKE_DL_LIBS}
-    ) # the guard's stderr drain; UCX check
+    ) # the guard's stderr drain; dlopen of libmpi and UCX
     set_target_properties(
         tt-run-rank
         PROPERTIES
