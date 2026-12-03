@@ -12,7 +12,6 @@
 //   [7]     LV      destination's prior value is (known to be) live
 //   [15:8]  OP      the insn's 8-bit opcode
 #define TT_IP_FLAGS_MOD_SHIFT    0
-#define TT_IP_FLAGS_MOD_MASK     0xfu
 #define TT_IP_FLAGS_SETCC_SHIFT  4
 #define TT_IP_FLAGS_PUSHCC_SHIFT 5
 #define TT_IP_FLAGS_POPCC_SHIFT  6
@@ -22,17 +21,16 @@
 // DST_MASK and SRC_MASK are bitmaps of lregs (bit N is LReg[N]) that are
 // written / read.  LReg[8-15] are the read-only constants, and are only valid as sources.
 
-#define TT_IP_FLAGS(OP, MOD, SETCC, PUSHCC, POPCC, LV)                                                                                              \
-    ((unsigned(OP) << TT_IP_FLAGS_OP_SHIFT) | ((unsigned(MOD) & TT_IP_FLAGS_MOD_MASK) << TT_IP_FLAGS_MOD_SHIFT) |                                   \
-     (unsigned(SETCC) << TT_IP_FLAGS_SETCC_SHIFT) | (unsigned(PUSHCC) << TT_IP_FLAGS_PUSHCC_SHIFT) | (unsigned(POPCC) << TT_IP_FLAGS_POPCC_SHIFT) | \
-     (unsigned(LV) << TT_IP_FLAGS_LV_SHIFT))
+#define TT_IP_FLAGS(OP, MOD, SETCC, PUSHCC, POPCC, LV)                                                                                  \
+    ((unsigned(OP) << TT_IP_FLAGS_OP_SHIFT) | (unsigned(MOD) << TT_IP_FLAGS_MOD_SHIFT) | (unsigned(SETCC) << TT_IP_FLAGS_SETCC_SHIFT) | \
+     (unsigned(PUSHCC) << TT_IP_FLAGS_PUSHCC_SHIFT) | (unsigned(POPCC) << TT_IP_FLAGS_POPCC_SHIFT) | (unsigned(LV) << TT_IP_FLAGS_LV_SHIFT))
 
 // True if bit MOD is set in SYNDROME, i.e. if the MOD value is one of those selected by SYNDROME.
-#define TT_IP_IF(MOD, SYNDROME) bool((1u << (MOD)) & (SYNDROME))
+#define TT_IP_IF(MOD, SYNDROME) bool((1u << unsigned(MOD)) & (SYNDROME))
 // Mask for an lreg, whether it is a source or a destination.
-#define TT_IP_REG(LREG) (1u << (LREG))
+#define TT_IP_REG(LREG) (1u << unsigned(LREG))
 // Mask for LREG if MOD is selected by SYNDROME, otherwise nothing.
-#define TT_IP_REG_IF(LREG, MOD, SYNDROME) (TT_IP_IF(MOD, SYNDROME) << (LREG))
+#define TT_IP_REG_IF(LREG, MOD, SYNDROME) (TT_IP_IF(MOD, SYNDROME) << unsigned(LREG))
 
 #if __riscv_xtttensixbh || (__clang__ && defined(ARCH_BLACKHOLE) && defined(COMPILE_FOR_TRISC))
 #if __clang__
