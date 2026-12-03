@@ -76,6 +76,13 @@ std::unordered_set<MeshCoreCoord> socket_endpoint_cores(const SocketConfig& conf
 // Whether this endpoint's config buffer is per-core rather than lockstep. Requires
 // per_core_allocation, L1 storage, and a single (device, core) for the endpoint, since the peer
 // descriptor carries one address per buffer.
+// Allocates a per-core socket buffer on its endpoint device `device_coord` only and reports it to the Inspector.
+std::shared_ptr<MeshBuffer> create_per_core_socket_buffer(
+    const MeshBufferConfig& mesh_buffer_config,
+    const DeviceLocalBufferConfig& device_local_config,
+    MeshDevice& mesh_device,
+    const MeshCoordinate& device_coord);
+
 bool socket_endpoint_uses_per_core_allocation(const SocketConfig& config, SocketEndpoint socket_endpoint);
 
 // Whether every buffer of this socket is per-core and so occupies L1 only on its two endpoint
