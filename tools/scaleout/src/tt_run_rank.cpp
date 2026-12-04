@@ -22,6 +22,10 @@
 // then SIGKILL the stop grace later.
 //
 //   tt-run-rank --guard <launcher pid> [<signal tool>] [--stop-grace <s>]
+//               [--launch-timeout <s> --expected-ranks <count>]
+//
+// tt-run relays each wrapper's "up <rank> <host>" report on stdin. If ranks are missing at the deadline, the guard
+// sends a LAUNCH_TIMEOUT JSON report on the same stream as other rank reports. tt-run stops the job and returns 242.
 //
 // The guard tt-run starts next to the launcher, so the job still stops gracefully when tt-run itself is killed
 // (SIGKILL, an abort, a crash): tt-run cannot act then, and the launcher outlives it in a session of its own. While it
@@ -50,12 +54,16 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
+#include <climits>
+#include <cmath>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <mutex>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -63,6 +71,7 @@
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <glob.h>
+#include <poll.h>
 #include <pthread.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
@@ -72,7 +81,7 @@
 
 namespace {
 
-constexpr int kDumpBoundTicks = 100;  // 10 s: how long a crash may write its core dump before it is cut short
+constexpr int kDumpBoundTicks = 100;     // 10 s: how long a crash may write its core dump before it is cut short
 constexpr double kCheckTimeoutS = 60.0;  // how long a rank waits for every other rank's host checks
 
 // What a rank reports, from rank_report_codes.def: its stop line's E<code>, and the report the guard passes to tt-run.
@@ -122,6 +131,22 @@ std::string json_string(const std::string& s) {
         }
     }
     return out + "\"";
+}
+
+std::string report_json(const Report& report, int rank, int code, int signal, const std::string& message) {
+    return "{\"code\": " + std::to_string(static_cast<int>(report.code)) + ", \"rank\": " + std::to_string(rank) +
+           ", \"host\": " + json_string(report.host) + ", \"exit_code\": " + std::to_string(code) +
+           ", \"signal\": " + std::to_string(signal) + ", \"detail\": " + json_string(report.detail) +
+           ", \"message\": " + json_string(message) + "}";
+}
+
+// The guard has two producers: PMIx reports and its startup deadline. Keep each JSON line together.
+void write_guard_report(const std::string& report) {
+    static std::mutex mutex;
+    std::lock_guard lock(mutex);
+    std::fputs(report.c_str(), stdout);
+    std::fputc('\n', stdout);
+    std::fflush(stdout);
 }
 
 #ifdef TT_RUN_RANK_HAS_PMIX
@@ -397,8 +422,7 @@ void relay_report(
     void* cbdata) {
     for (size_t i = 0; i < ninfo; ++i) {
         if (std::strcmp(info[i].key, "tt.report") == 0 && info[i].value.type == PMIX_STRING) {
-            const std::string line = std::string(info[i].value.data.string) + "\n";
-            (void)!::write(STDOUT_FILENO, line.data(), line.size());
+            write_guard_report(info[i].value.data.string);
         }
     }
     if (done != nullptr) {
@@ -436,9 +460,15 @@ void relay_reports(pid_t launcher) {
 }
 #endif
 
+std::string host_name();
+
 int guard(int argc, char** argv) {
     if (argc < 3) {
-        std::fprintf(stderr, "usage: %s --guard <launcher pid> [<signal tool>] [--stop-grace <s>]\n", argv[0]);
+        std::fprintf(
+            stderr,
+            "usage: %s --guard <launcher pid> [<signal tool>] [--stop-grace <s>] "
+            "[--launch-timeout <s> --expected-ranks <count>]\n",
+            argv[0]);
         return 2;
     }
     const pid_t launcher = static_cast<pid_t>(std::atoi(argv[2]));
@@ -447,27 +477,101 @@ int guard(int argc, char** argv) {
     const unsigned long long started = start_time(launcher);
     ::signal(SIGPIPE, SIG_IGN);
     ::signal(SIGHUP, SIG_IGN);
-    ::signal(SIGINT, SIG_IGN);  // a stop at tt-run is tt-run's; this guard acts only when tt-run is gone
+    ::signal(SIGINT, SIG_IGN);  // tt-run handles user stops while it lives
+
 #ifdef TT_RUN_RANK_HAS_PMIX
     std::thread(relay_reports, launcher).detach();
 #endif
 
-    // Block until tt-run says the job is over ("done") or its end of the pipe closes.
+    const char* g = std::getenv("TT_RUN_STOP_GRACE_S");
+    double grace = (g != nullptr && *g != '\0') ? std::atof(g) : 120.0;
+    double launch_timeout = 0.0;
+    int expected_ranks = 0;
+    for (int i = helper == nullptr ? 3 : 4; i + 1 < argc; i += 2) {
+        if (std::strcmp(argv[i], "--stop-grace") == 0 && std::atof(argv[i + 1]) > 0) {
+            grace = std::atof(argv[i + 1]);
+        } else if (std::strcmp(argv[i], "--launch-timeout") == 0) {
+            launch_timeout = std::atof(argv[i + 1]);
+        } else if (std::strcmp(argv[i], "--expected-ranks") == 0) {
+            expected_ranks = std::atoi(argv[i + 1]);
+        }
+    }
+
+    using Clock = std::chrono::steady_clock;
+    const auto started_at = Clock::now();
+    std::vector<std::string> rank_hosts(launch_timeout > 0 && expected_ranks > 0 ? expected_ranks : 0);
+    size_t ranks_up = 0;
     std::string said;
-    char buf[64];
+    char buf[4096];
     for (;;) {
+        if (!rank_hosts.empty()) {
+            const double remaining = launch_timeout - std::chrono::duration<double>(Clock::now() - started_at).count();
+            if (remaining <= 0) {
+                std::string missing;
+                std::string up;
+                for (size_t rank = 0; rank < rank_hosts.size(); ++rank) {
+                    const std::string& host = rank_hosts[rank];
+                    std::string& list = host.empty() ? missing : up;
+                    if (!list.empty()) {
+                        list += ", ";
+                    }
+                    list += std::to_string(rank);
+                    if (!host.empty()) {
+                        list += " on " + host;
+                    }
+                }
+                std::ostringstream message;
+                message << (rank_hosts.size() - ranks_up) << " of " << rank_hosts.size()
+                        << " ranks never started within --launch-timeout " << launch_timeout << " s (ranks " << missing
+                        << "; started: " << (up.empty() ? "none" : up)
+                        << "): a host's daemon did not complete the launch, or the program could not be started there";
+                write_guard_report(
+                    report_json({ReportCode::LAUNCH_TIMEOUT, host_name(), missing}, -1, 242, 0, message.str()));
+                rank_hosts.clear();
+            } else {
+                pollfd input{STDIN_FILENO, POLLIN, 0};
+                const int wait_ms =
+                    static_cast<int>(std::min(std::ceil(remaining * 1000.0), static_cast<double>(INT_MAX)));
+                const int ready = ::poll(&input, 1, wait_ms);
+                if (ready == 0 || (ready < 0 && errno == EINTR)) {
+                    continue;
+                }
+                if (ready < 0) {
+                    break;
+                }
+            }
+        }
         const ssize_t n = ::read(STDIN_FILENO, buf, sizeof buf);
         if (n > 0) {
             said.append(buf, static_cast<size_t>(n));
-            if (said.find("done") != std::string::npos) {
-                return 0;
+            size_t begin = 0;
+            for (size_t end; (end = said.find('\n', begin)) != std::string::npos; begin = end + 1) {
+                const std::string line = said.substr(begin, end - begin);
+                if (line == "done") {
+                    return 0;
+                }
+                if (!rank_hosts.empty() && line.starts_with("up ")) {
+                    std::istringstream report(line.substr(3));
+                    size_t rank;
+                    std::string host;
+                    if (report >> rank >> host && rank < rank_hosts.size() && rank_hosts[rank].empty()) {
+                        rank_hosts[rank] = host;
+                        if (++ranks_up == rank_hosts.size()) {
+                            rank_hosts.clear();
+                        }
+                    }
+                }
             }
+            said.erase(0, begin);
             continue;
         }
         if (n < 0 && errno == EINTR) {
             continue;
         }
         break;
+    }
+    if (said == "done") {
+        return 0;
     }
     const auto launcher_running = [&] { return started != 0 && start_time(launcher) == started; };
     if (!launcher_running()) {
@@ -489,13 +593,6 @@ int guard(int argc, char** argv) {
         }).detach();
     }
 
-    const char* g = std::getenv("TT_RUN_STOP_GRACE_S");
-    double grace = (g != nullptr && *g != '\0') ? std::atof(g) : 120.0;
-    for (int i = 3; i + 1 < argc; ++i) {
-        if (std::strcmp(argv[i], "--stop-grace") == 0 && std::atof(argv[i + 1]) > 0) {
-            grace = std::atof(argv[i + 1]);
-        }
-    }
     std::fprintf(
         stderr,
         "[tt-run guard] tt-run (pid %d) ended while its job was still running (prterun pid %d): stopping the job\n",
@@ -610,13 +707,13 @@ void say_versions(const std::string& host) {
 struct Job {
     int me = -1;
     std::string nspace;
-    bool notify = false;   // --on-peer-exit notify
-    double grace = 120.0;  // --stop-grace
-    int events_fd = -1;    // the write end of the program's TT_RUN_RANK_EVENTS_FD
-    bool tool = false;     // connected to the PMIx server as a tool
-    bool origin = false;   // this rank failed first-hand (not a report of a failed peer)
-    int reported = 0;      // the code its stop line gave
-    pid_t daemon = -1;     // the launcher's daemon that started this rank
+    bool notify = false;    // --on-peer-exit notify
+    double grace = 120.0;   // --stop-grace
+    int events_fd = -1;     // the write end of the program's TT_RUN_RANK_EVENTS_FD
+    bool tool = false;      // connected to the PMIx server as a tool
+    bool origin = false;    // this rank failed first-hand (not a report of a failed peer)
+    int reported = 0;       // the code its stop line gave
+    pid_t daemon = -1;      // the launcher's daemon that started this rank
     std::string pmix_rank;  // PMIX_RANK, unset for the tool connection and given back to the program
     std::mutex mu;
     std::vector<char> ended;     // the ranks whose program has ended
@@ -860,10 +957,7 @@ void report(const std::string& how, int code, int sig, pid_t pid, Report what = 
     if (what.code == ReportCode::NONE) {  // the program's own failure
         what = {sig != 0 ? ReportCode::PROGRAM_SIGNALED : ReportCode::PROGRAM_FAILED, host_name(), how};
     }
-    const std::string json = "{\"code\": " + std::to_string(static_cast<int>(what.code)) +
-                             ", \"rank\": " + std::to_string(g_job.me) + ", \"host\": " + json_string(what.host) +
-                             ", \"exit_code\": " + std::to_string(code) + ", \"signal\": " + std::to_string(sig) +
-                             ", \"detail\": " + json_string(what.detail) + ", \"message\": " + json_string(how) + "}";
+    const std::string json = report_json(what, g_job.me, code, sig, how);
     g_reported = 1;
     g_job.reported = code;
     g_job.origin = how.find("MPI_ERR_PROC_FAILED") == std::string::npos;  // a dead peer's symptom is not the origin
@@ -1228,8 +1322,7 @@ int main(int argc, char** argv) {
     }
     g_child = child;
     ::sigprocmask(SIG_SETMASK, &previous_mask, nullptr);  // a signal held since startup is forwarded now
-    // The program is up (its exec closed the pipe), or it could not be run on this host: say which, so tt-run can
-    // count the ranks that started and name a host where the program, its environment or the build is missing.
+    // Confirm this rank's exec for the startup guard, or report where the program could not be run.
     std::string exec_error;
     if (exec_pipe[0] >= 0) {
         ::close(exec_pipe[1]);
